@@ -2,13 +2,16 @@
 // Run by hand, never in CI:
 //
 //   security add-generic-password -U -s firesidefm-mcp-server -a read-write -w   # once; prompts for the key
-//   npx tsx scripts/live-draft-check.ts
+//   npx tsx scripts/live-draft-check.ts          # add --tags to set and clear two tags as well
 //
-// It creates one private draft, edits it, sets, edits and deletes chapters and links on it, and
-// reads it back through the MCP tools. The API cannot delete episodes, so the draft must be deleted
-// by hand in the Fireside dashboard afterwards. Every request goes through draftGuard
-// (scripts/draft-guard.ts): GETs, one create, and changes to the draft this run created and its
-// chapters and links. Publish, unpublish and changes to the podcast are refused before they are sent.
+// It creates one private draft, edits it, sets its hosts, sets, edits and deletes chapters and links
+// on it, and reads it back through the MCP tools. The API cannot delete episodes, so the draft must
+// be deleted by hand in the Fireside dashboard afterwards. It cannot delete people or sponsors
+// either, so this uses the podcast's existing hosts and never adds one. Tags are off by default,
+// because the docs do not say whether the podcast keeps a tag whose only episode is deleted. Every
+// request goes through draftGuard (scripts/draft-guard.ts): GETs, one create, and changes to the
+// draft this run created and its chapters and links. Publish, unpublish, and changes to the podcast,
+// its people and its sponsors are refused before they are sent.
 
 import { execFileSync } from 'node:child_process';
 
@@ -22,6 +25,7 @@ import { draftGuard } from './draft-guard.js';
 const KEYCHAIN_SERVICE = 'firesidefm-mcp-server';
 const KEYCHAIN_ACCOUNT = 'read-write';
 const SLUG_PREFIX = 'mcp-server-test-draft';
+const WITH_TAGS = process.argv.includes('--tags');
 
 // For a rehearsal against a local stand-in, set FIRESIDE_API_BASE_URL. The key comes from
 // FIRESIDE_API_TOKEN when it is set (for example from a password manager with `op run`), and from
@@ -65,7 +69,7 @@ try {
   const structured = <T>(r: CallToolResult) => r.structuredContent as T;
 
   const { tools } = await client.listTools();
-  report('Read/Write key offers all tools but the upload', tools.length === 24, `${tools.length} tools`);
+  report('Read/Write key offers all tools but the upload', tools.length === 32, `${tools.length} tools`);
 
   const podcasts = structured<{ podcasts: { slug: string }[] }>(await call('fireside_list_podcasts', {})).podcasts;
   if (podcasts.length !== 1) throw new Error(`Expected exactly one podcast, found ${podcasts.length}. Stopping.`);
@@ -117,6 +121,27 @@ try {
   const read = await call('fireside_get_episode', { podcast, episode: slug });
   const fetched = structured<Episode>(read);
   report('read back by slug', !read.isError && fetched.token === draft.token && fetched.title === after.title, read.isError ? textOf(read) : '');
+
+  const people = await call('fireside_list_people', { podcast, role: 'host' });
+  if (people.isError) throw new Error(`List hosts failed: ${textOf(people)}`);
+  const host = structured<{ people: { token: string }[] }>(people).people[0];
+  const named = await call('fireside_update_episode', {
+    podcast,
+    episode: draft.token,
+    ...(WITH_TAGS ? { tags: ['Test Tag', 'second'] } : {}),
+    guest_tokens: [],
+    ...(host ? { host_tokens: [host.token] } : {}),
+  });
+  if (named.isError) throw new Error(`Setting people failed: ${textOf(named)}`);
+  type Lists = { tags?: string[]; hosts: { token?: string }[]; guests: unknown[] };
+  const lists = structured<Lists>(named);
+  report('hosts and guests set', lists.guests.length === 0 && (!host || lists.hosts.map((h) => h.token).join() === host.token), `${lists.hosts.length} host(s)`);
+  if (WITH_TAGS) {
+    const tags = lists.tags ?? [];
+    report('tags set, in lower case', [...tags].sort().join() === 'second,test tag', tags.join(', ') || 'none in the response');
+    const untagged = await call('fireside_update_episode', { podcast, episode: draft.token, tags: [] });
+    report('tags cleared with an empty list', !untagged.isError && (structured<Lists>(untagged).tags ?? []).length === 0);
+  }
 
   type Chapter = { token: string; start: number; timecode: string; title: string };
   type Chapters = { chapters: Chapter[]; audio_chapters: string };

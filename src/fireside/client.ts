@@ -4,6 +4,7 @@ import { SERVER_NAME, SERVER_VERSION } from '../version.js';
 import { FileUploadError, FiresideApiError, FiresideResponseShapeError } from './errors.js';
 import {
   breakdownEnvelope,
+  campaignSchema,
   chapterEnvelope,
   chaptersEnvelope,
   dailyDownloadsEnvelope,
@@ -16,7 +17,9 @@ import {
   listEnvelope,
   meSchema,
   monthlyDownloadsEnvelope,
+  personSchema,
   podcastSchema,
+  sponsorSchema,
   type Upload,
   uploadSchema,
 } from './schemas.js';
@@ -35,7 +38,19 @@ export interface EpisodeFields {
   /** A `file_url` from Upload a File. */
   audio_file_url?: string | undefined;
   cover_file_url?: string | undefined;
+  header_file_url?: string | undefined;
   transcript_file_url?: string | undefined;
+  /** On update, each of these lists replaces the episode's whole list, and an empty one clears it. */
+  tags?: string[] | undefined;
+  host_tokens?: string[] | undefined;
+  guest_tokens?: string[] | undefined;
+  sponsorships?: SponsorshipInput[] | undefined;
+}
+
+export interface SponsorshipInput {
+  campaign_token: string;
+  /** Whole seconds, or a timecode such as `12:30`. */
+  start?: number | string | undefined;
 }
 
 /** The defaults new episodes start with. Update Podcast changes only the ones sent. */
@@ -85,6 +100,51 @@ export interface LinkInput {
   excerpt?: string | null | undefined;
 }
 
+export type Role = 'host' | 'guest';
+
+export interface PeopleQuery extends PageOptions {
+  /** Part of a name. */
+  query?: string | undefined;
+}
+
+/** Fields accepted when adding or updating a host or guest. A name is required to add one. */
+export interface PersonFields {
+  name?: string | undefined;
+  bio?: string | null | undefined;
+  email?: string | null | undefined;
+  url?: string | null | undefined;
+  twitter?: string | null | undefined;
+  instagram?: string | null | undefined;
+  facebook?: string | null | undefined;
+  linkedin?: string | null | undefined;
+  bluesky?: string | null | undefined;
+  threads?: string | null | undefined;
+  tiktok?: string | null | undefined;
+  youtube_url?: string | null | undefined;
+  mastodon_url?: string | null | undefined;
+  twitch_url?: string | null | undefined;
+  substack_url?: string | null | undefined;
+  visible?: boolean | undefined;
+  /** Hosts only. */
+  retired?: boolean | undefined;
+  /** A `file_url` from Upload a File with the kind `photo`. */
+  photo_file_url?: string | undefined;
+}
+
+export interface SponsorFields {
+  title?: string | undefined;
+  url?: string | null | undefined;
+  visible?: boolean | undefined;
+}
+
+export interface CampaignFields {
+  title?: string | undefined;
+  url?: string | null | undefined;
+  message?: string | null | undefined;
+  script?: string | null | undefined;
+  promo_code?: string | null | undefined;
+}
+
 export type Breakdown = 'platforms' | 'apps' | 'countries' | 'regions';
 
 export interface BreakdownQuery extends PageOptions {
@@ -96,7 +156,7 @@ export interface BreakdownQuery extends PageOptions {
   country?: string | undefined;
 }
 
-export type FileKind = 'audio' | 'cover' | 'transcript' | 'podcast_cover';
+export type FileKind = 'audio' | 'cover' | 'header' | 'transcript' | 'podcast_cover' | 'photo';
 
 /** Describes a file for Upload a File, which checks it against the plan's limits before anything is sent. */
 export interface UploadRequest {
@@ -268,6 +328,55 @@ export class FiresideClient {
 
   deleteLink(podcast: string, episode: string, link: string, signal?: AbortSignal) {
     return this.#request('DELETE', `${episodePath(podcast, episode)}/links/${seg(link)}`, linkEnvelope, { signal });
+  }
+
+  listPeople(podcast: string, role: Role, query: PeopleQuery = {}, signal?: AbortSignal) {
+    return this.#request('GET', peoplePath(podcast, role), listEnvelope(personSchema), { query: { ...query }, signal });
+  }
+
+  createPerson(podcast: string, role: Role, fields: PersonFields, signal?: AbortSignal) {
+    return this.#request('POST', peoplePath(podcast, role), itemEnvelope(personSchema), { body: fields, signal });
+  }
+
+  updatePerson(podcast: string, role: Role, person: string, fields: PersonFields, signal?: AbortSignal) {
+    return this.#request('PATCH', `${peoplePath(podcast, role)}/${seg(person)}`, itemEnvelope(personSchema), {
+      body: fields,
+      signal,
+    });
+  }
+
+  listSponsors(podcast: string, page: PageOptions = {}, signal?: AbortSignal) {
+    return this.#request('GET', `podcasts/${seg(podcast)}/sponsors`, listEnvelope(sponsorSchema), {
+      query: { ...page },
+      signal,
+    });
+  }
+
+  createSponsor(podcast: string, fields: SponsorFields, signal?: AbortSignal) {
+    return this.#request('POST', `podcasts/${seg(podcast)}/sponsors`, itemEnvelope(sponsorSchema), {
+      body: fields,
+      signal,
+    });
+  }
+
+  updateSponsor(podcast: string, sponsor: string, fields: SponsorFields, signal?: AbortSignal) {
+    return this.#request('PATCH', sponsorPath(podcast, sponsor), itemEnvelope(sponsorSchema), { body: fields, signal });
+  }
+
+  createCampaign(podcast: string, sponsor: string, fields: CampaignFields, signal?: AbortSignal) {
+    return this.#request('POST', `${sponsorPath(podcast, sponsor)}/campaigns`, itemEnvelope(campaignSchema), {
+      body: fields,
+      signal,
+    });
+  }
+
+  updateCampaign(podcast: string, sponsor: string, campaign: string, fields: CampaignFields, signal?: AbortSignal) {
+    return this.#request(
+      'PATCH',
+      `${sponsorPath(podcast, sponsor)}/campaigns/${seg(campaign)}`,
+      itemEnvelope(campaignSchema),
+      { body: fields, signal },
+    );
   }
 
   createUpload(podcast: string, request: UploadRequest, signal?: AbortSignal) {
@@ -471,6 +580,14 @@ function episodePath(podcast: string, episode: string): string {
   return `podcasts/${seg(podcast)}/episodes/${seg(episode)}`;
 }
 
+function peoplePath(podcast: string, role: Role): string {
+  return `podcasts/${seg(podcast)}/${role}s`;
+}
+
+function sponsorPath(podcast: string, sponsor: string): string {
+  return `podcasts/${seg(podcast)}/sponsors/${seg(sponsor)}`;
+}
+
 async function readJson(response: Response): Promise<unknown> {
   const text = await response.text();
   if (text === '') return undefined;
@@ -482,6 +599,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 const savedEpisodeSchema = z.looseObject({ token: z.string(), slug: z.string() });
+const savedPersonSchema = z.looseObject({ token: z.string(), name: z.string() });
 
 function toApiError(response: Response, body: unknown, method: string, path: string): FiresideApiError {
   const parsed = errorBodySchema.safeParse(body);
@@ -497,6 +615,10 @@ function toApiError(response: Response, body: unknown, method: string, path: str
     // Update Podcast's upload_failed carries the podcast, not an episode.
     if (code === 'upload_failed' && saved.success && /\/episodes(\/|$)/.test(path)) {
       details.savedEpisode = { token: saved.data.token, slug: saved.data.slug };
+    }
+    const person = savedPersonSchema.safeParse(parsed.data.data);
+    if (code === 'upload_failed' && person.success && /\/(hosts|guests)(\/|$)/.test(path)) {
+      details.savedPerson = { token: person.data.token, name: person.data.name };
     }
     return new FiresideApiError(message, details);
   }

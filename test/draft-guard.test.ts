@@ -101,6 +101,15 @@ describe('draftGuard', () => {
     expect(sent).toEqual([]);
   });
 
+  // People and sponsors cannot be deleted through the API, so a live check must never add or change one.
+  it.each(['hosts', 'guests', 'sponsors', 'sponsors/one/campaigns'])('refuses to add or change %s', (path) => {
+    const { guard, sent } = setup();
+    guard.allow(DRAFT);
+    expect(() => guard.fetch(`${API}podcasts/${POD}/${path}`, { method: 'POST' })).toThrow(/only POST allowed/);
+    expect(() => guard.fetch(`${API}podcasts/${POD}/${path}/${DRAFT}`, { method: 'PATCH' })).toThrow(/only the draft/);
+    expect(sent).toEqual([]);
+  });
+
   it.each(['DELETE', 'PUT'])('refuses %s', (method) => {
     const { guard } = setup();
     guard.allow(DRAFT);

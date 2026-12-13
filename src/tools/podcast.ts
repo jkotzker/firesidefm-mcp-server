@@ -29,7 +29,7 @@ export function registerPodcastWriteTools(server: McpServer, { client, resolver 
         "Change a podcast's subtitle, description or cover art, or the defaults new episodes start with, leaving " +
         "everything else alone. Changes appear on the podcast's website and in its RSS feed right away, so " +
         'confirm them with the user first. For new cover art, upload the image with fireside_upload_file and ' +
-        'podcast_cover set, and pass its file_url. The title, web address, custom domain and feed cannot be ' +
+        'image_kind podcast_cover, and pass its file_url. The title, web address, custom domain and feed cannot be ' +
         'changed. Needs the manager or owner role.',
       inputSchema: z.strictObject({
         podcast: podcastArg(resolver),
@@ -48,8 +48,8 @@ export function registerPodcastWriteTools(server: McpServer, { client, resolver 
           .min(1)
           .optional()
           .describe(
-            'New cover art: a file_url from fireside_upload_file with podcast_cover set. A square JPG, PNG, GIF or ' +
-              'WebP at least 1400 pixels wide.',
+            'New cover art: a file_url from fireside_upload_file with image_kind podcast_cover. A square JPG, PNG, ' +
+              'GIF or WebP at least 1400 pixels wide.',
           ),
         episode_defaults: episodeDefaults
           .optional()

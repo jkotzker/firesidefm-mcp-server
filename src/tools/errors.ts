@@ -33,7 +33,7 @@ export function describeError(error: unknown): string {
     return `Unexpected error: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  const { status, code, fields, retryAfterSeconds, method, path, savedEpisode } = error.details;
+  const { status, code, fields, retryAfterSeconds, method, path, savedEpisode, savedPerson } = error.details;
   const label = [status === undefined ? undefined : `HTTP ${status}`, code].filter(Boolean).join(', ');
   const lines = [`Fireside API error${label ? ` (${label})` : ''}: ${error.message}`];
   if (fields) {
@@ -46,18 +46,20 @@ export function describeError(error: unknown): string {
       ? UPLOAD_RETRY_HINT
       : maybeAppliedHint(method, path)
     : code === 'upload_failed'
-      ? uploadFailedHint(method, path, savedEpisode)
+      ? uploadFailedHint(method, path, savedEpisode, savedPerson)
       : hintFor(status, code, retryAfterSeconds, method, path);
   if (hint) lines.push(hint);
   return lines.join('\n');
 }
 
-type Subject = 'episode' | 'chapters' | 'links' | 'podcast';
+type Subject = 'episode' | 'chapters' | 'links' | 'podcast' | 'people' | 'sponsors';
 
 /** What a write request changed, judged from its API path. */
 function subjectOf(path: string): Subject {
   if (/^podcasts\/[^/]+\/episodes\/[^/]+\/chapters(\/|$)/.test(path)) return 'chapters';
   if (/^podcasts\/[^/]+\/episodes\/[^/]+\/links(\/|$)/.test(path)) return 'links';
+  if (/^podcasts\/[^/]+\/(hosts|guests)(\/|$)/.test(path)) return 'people';
+  if (/^podcasts\/[^/]+\/sponsors(\/|$)/.test(path)) return 'sponsors';
   if (/^podcasts\/[^/]+$/.test(path)) return 'podcast';
   return 'episode';
 }
@@ -67,14 +69,19 @@ const CHECK: Record<Subject, string> = {
   chapters: "the episode's chapters with fireside_list_chapters",
   links: "the episode's links with fireside_list_links",
   podcast: 'the podcast with fireside_get_podcast',
+  people: "the podcast's hosts or guests with fireside_list_people",
+  sponsors: "the podcast's sponsors and campaigns with fireside_list_sponsors",
 };
 
+const PODCAST_TOKENS = 'fireside_list_podcasts shows valid podcast tokens';
 const VALID_TOKENS = 'fireside_list_podcasts and fireside_list_episodes show valid tokens';
 const LISTS: Record<Subject, string> = {
   episode: `${VALID_TOKENS}.`,
   podcast: `${VALID_TOKENS}.`,
   chapters: `${VALID_TOKENS}, and fireside_list_chapters the episode's chapter tokens.`,
   links: `${VALID_TOKENS}, and fireside_list_links the episode's link tokens.`,
+  people: `${PODCAST_TOKENS}, and fireside_list_people the podcast's host and guest tokens.`,
+  sponsors: `${PODCAST_TOKENS}, and fireside_list_sponsors the podcast's sponsor and campaign tokens.`,
 };
 
 function appliedHint(path: string): string {
@@ -89,7 +96,9 @@ function maybeAppliedHint(method: string, path: string): string {
   }
   switch (method) {
     case 'POST':
-      return `${check}: repeating it may add a second copy.`;
+      return subject === 'people' || subject === 'sponsors'
+        ? `${check}: repeating it may add a second copy, which can be deleted only in the Fireside dashboard.`
+        : `${check}: repeating it may add a second copy.`;
     case 'DELETE':
       return `${check}: it may already be deleted.`;
     default:
@@ -114,13 +123,27 @@ function outcomeUnknown(method: string, status: number | undefined): boolean {
  * Fireside could not process the file, but saves the request's other changes, so a repeated create would
  * leave a second draft. The file itself is the likely problem, so sending it again is no fix.
  */
-function uploadFailedHint(method: string, path: string, saved: { token: string; slug: string } | undefined): string {
+function uploadFailedHint(
+  method: string,
+  path: string,
+  saved: { token: string; slug: string } | undefined,
+  person: { token: string; name: string } | undefined,
+): string {
   if (subjectOf(path) === 'podcast') {
     return (
       "Fireside could not process the cover art, so the podcast's cover did not change; any other changes in the " +
       'same call were saved. Check the image with the user (a square JPG, PNG, GIF or WebP at least 1400 pixels ' +
       'wide) and upload a corrected one with fireside_upload_file.'
     );
+  }
+  if (subjectOf(path) === 'people') {
+    const who = person ? `${person.name} (token ${person.token})` : 'the person';
+    const fix = 'Check the photo with the user; attach a corrected one with fireside_update_person.';
+    return method === 'POST'
+      ? `Fireside could not process the photo, but ${who} was added with the other fields. Do not repeat ` +
+          `fireside_add_person, which would add a second copy. ${fix}`
+      : `Fireside could not process the photo, so the photo of ${who} did not change; any other changes in the same ` +
+          `call were saved. ${fix}`;
   }
   const episode = saved ? `episode ${saved.slug} (token ${saved.token})` : 'the episode';
   const check = 'Check the file with the user; attach a corrected one with fireside_update_episode.';
@@ -152,13 +175,20 @@ function hintFor(
         "podcast's plan does not include. fireside_get_daily_downloads, fireside_get_monthly_downloads and " +
         'fireside_get_episode_metrics report download totals without that breakdown.'
       );
+    case 'plan_required':
+      return subject === 'people'
+        ? "Guests need a Fireside plan with guests, which this podcast's plan does not include."
+        : subject === 'sponsors'
+          ? "Sponsors need a Fireside plan with sponsors, which this podcast's plan does not include."
+          : "The podcast's Fireside plan does not include something in this request. In an episode, sponsorships, " +
+            'guest_tokens and header_file_url are the fields that can need a bigger plan.';
     case 'write_access_required':
       return (
         'This API key is Read Only. Change it to Read/Write under Account > API Keys ' +
         '(https://app.fireside.fm/api_tokens), then restart this server.'
       );
     case 'podcast_inactive':
-      return 'The podcast is on hiatus, suspended, or taken down: its episodes can be read but not changed.';
+      return 'The podcast is on hiatus, suspended, or taken down: it can be read but not changed.';
     case 'audio_required':
       return (
         'Attach audio first, with fireside_upload_file if this server offers it, or in the Fireside dashboard. ' +

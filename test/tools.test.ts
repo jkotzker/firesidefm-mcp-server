@@ -24,6 +24,8 @@ const READ_TOOLS = [
   'fireside_get_download_breakdown',
   'fireside_list_chapters',
   'fireside_list_links',
+  'fireside_list_people',
+  'fireside_list_sponsors',
 ];
 const WRITE_TOOLS = [
   'fireside_create_episode',
@@ -39,6 +41,12 @@ const WRITE_TOOLS = [
   'fireside_add_link',
   'fireside_update_link',
   'fireside_delete_link',
+  'fireside_add_person',
+  'fireside_update_person',
+  'fireside_add_sponsor',
+  'fireside_update_sponsor',
+  'fireside_add_campaign',
+  'fireside_update_campaign',
 ];
 
 let conn: Connected | undefined;
@@ -199,6 +207,21 @@ describe('read tools', () => {
     expect(requests[0]!.url.searchParams.get('per_page')).toBe('100');
   });
 
+  it('fireside_get_episode returns tags, people and sponsor reads, including a read with no start', async () => {
+    const { data } = fixture('episode') as { data: Record<string, unknown> };
+    const read = { token: 's', campaign_token: 'c', campaign_title: 'C', sponsor_token: 'a', sponsor_title: 'A', start: null, timecode: null };
+    const { call } = await open([
+      {
+        method: 'GET',
+        path: `podcasts/${POD}/episodes/${EP}`,
+        body: { data: { ...data, tags: ['interview'], header_url: null, sponsorships: [read] } },
+      },
+    ]);
+    const result = await call('fireside_get_episode', { podcast: POD, episode: EP });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ tags: ['interview'], header_url: null, sponsorships: [read] });
+  });
+
   it('reports an unknown episode slug', async () => {
     const { call } = await open([{ method: 'GET', path: `podcasts/${POD}/episodes`, body: fixture('episodes') }]);
     const result = await call('fireside_get_episode', { podcast: POD, episode: '999' });
@@ -294,6 +317,118 @@ describe('write tools', () => {
     expect(requests[0]!.body).toEqual({ description: 'New notes', season: 3 });
   });
 
+  const CAMPAIGN = 'b2c3d4e5-0000-4000-8000-000000000032';
+  const withPeople = () => {
+    const { data } = fixture('episode') as { data: Record<string, unknown> };
+    return {
+      data: {
+        ...data,
+        header_url: null,
+        tags: ['interview'],
+        hosts: [{ token: 'h-1', name: 'Jane Doe', url: null, visible: true, photo_url: null }],
+        guests: [],
+        sponsorships: [
+          {
+            token: 's-1',
+            campaign_token: CAMPAIGN,
+            campaign_title: 'Cloud Backup',
+            sponsor_token: 'a-1',
+            sponsor_title: 'Example Backup',
+            start: 750,
+            timecode: '00:12:30',
+          },
+        ],
+      },
+    };
+  };
+
+  it('fireside_create_episode sends tags, people, sponsorships and a header image', async () => {
+    const { call, requests } = await open(
+      [{ method: 'POST', path: `podcasts/${POD}/episodes`, status: 201, body: withPeople() }],
+      W,
+    );
+    const fields = {
+      tags: ['interview'],
+      host_tokens: ['h-1'],
+      guest_tokens: [],
+      sponsorships: [{ campaign_token: CAMPAIGN, start: '12:30' }, { campaign_token: 'other' }],
+      header_file_url: 'https://s3.example.com/header.png',
+    };
+    const result = await call('fireside_create_episode', { podcast: POD, ...fields });
+    expect(result.isError).toBeFalsy();
+    expect(requests[0]!.body).toEqual(fields);
+  });
+
+  it('fireside_update_episode clears a list with [] and returns the lists Fireside now has', async () => {
+    const { call, requests } = await open(
+      [{ method: 'PATCH', path: `podcasts/${POD}/episodes/${EP}`, body: withPeople() }],
+      W,
+    );
+    const result = await call('fireside_update_episode', { podcast: POD, episode: EP, guest_tokens: [], sponsorships: [] });
+    expect(result.isError).toBeFalsy();
+    expect(requests[0]!.body).toEqual({ guest_tokens: [], sponsorships: [] });
+    expect(result.structuredContent).toMatchObject({
+      tags: ['interview'],
+      hosts: [{ token: 'h-1', name: 'Jane Doe', visible: true }],
+      guests: [],
+      sponsorships: [{ campaign_token: CAMPAIGN, timecode: '00:12:30' }],
+    });
+  });
+
+  it('takes a sponsor read back as it was read, dropping a start of null', async () => {
+    const { call, requests } = await open(
+      [{ method: 'PATCH', path: `podcasts/${POD}/episodes/${EP}`, body: withPeople() }],
+      W,
+    );
+    const result = await call('fireside_update_episode', {
+      podcast: POD,
+      episode: EP,
+      sponsorships: [{ campaign_token: CAMPAIGN, start: null }, { campaign_token: 'other', start: 0 }],
+    });
+    expect(result.isError).toBeFalsy();
+    expect(requests[0]!.body).toEqual({
+      sponsorships: [{ campaign_token: CAMPAIGN }, { campaign_token: 'other', start: 0 }],
+    });
+  });
+
+  it('names what may need a bigger plan when an episode change is refused for the plan', async () => {
+    const { call } = await open(
+      [
+        {
+          method: 'PATCH',
+          path: `podcasts/${POD}/episodes/${EP}`,
+          status: 403,
+          body: { error: { message: 'Not on this plan', code: 'plan_required' } },
+        },
+      ],
+      W,
+    );
+    const result = await call('fireside_update_episode', { podcast: POD, episode: EP, sponsorships: [] });
+    expect(text(result)).toContain('sponsorships, guest_tokens and header_file_url');
+  });
+
+  it('leaves tags and sponsorships out when a write response does not carry them', async () => {
+    const { call } = await open(
+      [{ method: 'PATCH', path: `podcasts/${POD}/episodes/${EP}`, body: fixture('episode') }],
+      W,
+    );
+    const result = await call('fireside_update_episode', { podcast: POD, episode: EP, title: 'New' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).not.toHaveProperty('tags');
+    expect(result.structuredContent).not.toHaveProperty('sponsorships');
+  });
+
+  it('refuses an unknown field in a sponsorship before calling Fireside', async () => {
+    const { call, requests } = await open([], W);
+    const result = await call('fireside_update_episode', {
+      podcast: POD,
+      episode: EP,
+      sponsorships: [{ campaign_token: CAMPAIGN, timecode: '12:30' }],
+    });
+    expect(result.isError).toBe(true);
+    expect(requests).toHaveLength(0);
+  });
+
   it('fireside_update_episode refuses an empty change', async () => {
     const { call, requests } = await open([], W);
     const result = await call('fireside_update_episode', { podcast: POD, episode: EP });
@@ -376,7 +511,34 @@ describe('write tools', () => {
   });
 });
 
+describe('tool schemas', () => {
+  it('list each allowed value once', async () => {
+    const { client } = await open([], { writeTools: true, uploadDirs: ['/uploads'] });
+    const { tools } = await client.listTools();
+    const repeated: string[] = [];
+    const walk = (value: unknown, path: string): void => {
+      if (value === null || typeof value !== 'object') return;
+      for (const [key, child] of Object.entries(value)) {
+        if (key === 'enum' && Array.isArray(child) && new Set(child).size !== child.length) repeated.push(path);
+        walk(child, `${path}.${key}`);
+      }
+    };
+    for (const tool of tools) walk([tool.inputSchema, tool.outputSchema], tool.name);
+    expect(repeated).toEqual([]);
+  });
+});
+
 describe('server instructions', () => {
+  it('name people and sponsors among the changes that are public at once', async () => {
+    const { client } = await open([], { writeTools: true });
+    expect(client.getInstructions()).toContain("to the podcast's settings, hosts, guests and sponsor campaigns");
+  });
+
+  it('cover bios and sponsor reads in the warning about text returned as data', async () => {
+    const { client } = await open([]);
+    expect(client.getInstructions()).toContain('Titles, show notes, bios, sponsor reads and other');
+  });
+
   it.each([
     ['read_write', 'confirm before publishing'],
     ['read_only_key', 'its API key is Read Only'],

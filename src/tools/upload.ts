@@ -14,8 +14,8 @@ import { differences, readMp3 } from './mp3.js';
 import { writtenEpisode, writtenEpisodeSchema } from './shape.js';
 
 // The kinds and types Upload a File accepts; it requires an extension that matches the kind.
-// The extension decides the kind; podcast_cover is chosen by the tool's argument, for an image.
-const FILE_TYPES: Record<string, { kind: Exclude<FileKind, 'podcast_cover'>; contentType: string }> = {
+// The extension decides the kind; what an image is for, when not episode cover art, comes from image_kind.
+const FILE_TYPES: Record<string, { kind: 'audio' | 'cover' | 'transcript'; contentType: string }> = {
   '.mp3': { kind: 'audio', contentType: 'audio/mpeg' },
   '.jpg': { kind: 'cover', contentType: 'image/jpeg' },
   '.jpeg': { kind: 'cover', contentType: 'image/jpeg' },
@@ -28,14 +28,23 @@ const FILE_TYPES: Record<string, { kind: Exclude<FileKind, 'podcast_cover'>; con
 // macOS and Windows file systems ignore letter case by default.
 const CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32';
 
-const FIELDS = ['audio_file_url', 'cover_file_url', 'transcript_file_url'] as const;
-type FileField = (typeof FIELDS)[number];
+const IMAGE_KINDS = ['cover', 'header', 'podcast_cover', 'photo'] as const;
+
+// Where each kind's file_url goes. A podcast cover goes to Update Podcast, whose field is also cover_file_url.
+const FIELD = {
+  audio: 'audio_file_url',
+  cover: 'cover_file_url',
+  header: 'header_file_url',
+  transcript: 'transcript_file_url',
+  podcast_cover: 'cover_file_url',
+  photo: 'photo_file_url',
+} as const satisfies Record<FileKind, string>;
 
 const uploadOutputSchema = z.object({
-  kind: z.enum(['audio', 'cover', 'transcript', 'podcast_cover']),
+  kind: z.enum(['audio', 'cover', 'header', 'transcript', 'podcast_cover', 'photo']),
   filename: z.string(),
   byte_size: z.number().int(),
-  field: z.enum(FIELDS),
+  field: z.enum(Object.values(FIELD)),
   file_url: z.string(),
   expires_at: z.string(),
   audio: z
@@ -60,18 +69,19 @@ export function registerUploadTool(server: McpServer, { client, resolver, upload
   server.registerTool(
     'fireside_upload_file',
     {
-      title: 'Upload episode file',
+      title: 'Upload file',
       description:
-        'Upload episode audio (.mp3), cover art (.jpg, .jpeg, .png, .gif or .webp) or a transcript (.txt), or the ' +
-        "podcast's own cover art (an image with podcast_cover set), from this computer. Only files inside " +
+        'Upload episode audio (.mp3), a transcript (.txt) or an image (.jpg, .jpeg, .png, .gif or .webp) from this ' +
+        "computer. An image is an episode's cover art unless image_kind says otherwise. Only files inside " +
         `${where} can be sent; upload only a file the user asked for. With episode, the ` +
         'file is attached to that episode, and changes to a published episode go live immediately. Without it, pass ' +
         "the result's file_url to fireside_create_episode or fireside_update_episode in the field it names; " +
         'resending it with fireside_update_episode also retries an audio transfer that failed. ' +
         'An MP3 is checked first and refused if it differs from the settings Fireside suggests, unless ' +
         'accept_audio_specs is set. Audio then transfers in the background: fireside_get_episode shows its audio_status. ' +
-        "An MP3 that has chapters of its own replaces the episode's chapters. A podcast cover is not attached here: " +
-        'pass its file_url to fireside_update_podcast as cover_file_url.',
+        "An MP3 that has chapters of its own replaces the episode's chapters. A podcast cover or a person's photo is " +
+        'not attached here: pass its file_url to fireside_update_podcast as cover_file_url, or to ' +
+        'fireside_add_person or fireside_update_person as photo_file_url.',
       inputSchema: z.strictObject({
         podcast: podcastArg(resolver),
         path: z.string().trim().min(1).describe(`Absolute path of the file, inside ${where}.`),
@@ -81,12 +91,14 @@ export function registerUploadTool(server: McpServer, { client, resolver, upload
             'Episode token or slug to attach the file to, replacing its current one. Omit it to get a file_url for ' +
               'fireside_create_episode or fireside_update_episode instead.',
           ),
-        podcast_cover: z
-          .boolean()
+        image_kind: z
+          .enum(IMAGE_KINDS)
           .optional()
           .describe(
-            "Upload an image as the podcast's own cover art rather than an episode's: a square JPG, PNG, GIF or WebP " +
-              'at least 1400 pixels wide. Not used with episode. Needs the manager or owner role.',
+            "What an image is for. cover (the default): an episode's cover art. header: the header image of an " +
+              "episode's page on the website. podcast_cover: the podcast's own cover art, a square image at least 1400 " +
+              'pixels wide; needs the manager or owner role. photo: a photo of a host or guest. podcast_cover and ' +
+              'photo are not used with episode.',
           ),
         accept_audio_specs: z
           .boolean()
@@ -102,20 +114,23 @@ export function registerUploadTool(server: McpServer, { client, resolver, upload
     (args, ctx) =>
       guarded(async () => {
         const signal = ctx.mcpReq.signal;
-        if (args.podcast_cover === true && args.episode !== undefined) {
+        if (args.episode !== undefined && (args.image_kind === 'podcast_cover' || args.image_kind === 'photo')) {
+          const [what, next] =
+            args.image_kind === 'podcast_cover'
+              ? ['A podcast cover', 'fireside_update_podcast as cover_file_url']
+              : ["A person's photo", 'fireside_add_person or fireside_update_person as photo_file_url'];
           throw new ToolInputError(
-            "A podcast cover is not attached to an episode. Leave out episode, then pass the result's file_url to " +
-              'fireside_update_podcast as cover_file_url.',
+            `${what} is not attached to an episode. Leave out episode, then pass the result's file_url to ${next}.`,
           );
         }
         const file = await openFile(args.path, uploadDirs);
         try {
-          if (args.podcast_cover === true && file.kind !== 'cover') {
+          if (args.image_kind !== undefined && file.kind !== 'cover') {
             throw new ToolInputError(
-              `A podcast cover must be a .jpg, .jpeg, .png, .gif or .webp image; ${file.filename} is not.`,
+              `${file.filename} is not an image (.jpg, .jpeg, .png, .gif or .webp), so image_kind does not apply to it.`,
             );
           }
-          const kind: FileKind = args.podcast_cover === true ? 'podcast_cover' : file.kind;
+          const kind: FileKind = file.kind === 'cover' ? (args.image_kind ?? 'cover') : file.kind;
           const audio = file.kind === 'audio' ? await checkAudio(file, args.accept_audio_specs === true) : undefined;
           const podcast = await resolver.podcast(args.podcast, signal);
           // Resolved before uploading, so a mistyped episode costs no upload.
@@ -144,8 +159,7 @@ export function registerUploadTool(server: McpServer, { client, resolver, upload
             },
           );
 
-          // A podcast cover goes to Update Podcast, whose field is also cover_file_url.
-          const field: FileField = kind === 'podcast_cover' ? 'cover_file_url' : `${file.kind}_file_url`;
+          const field = FIELD[kind];
           // file_url is returned after attaching too: resending it with fireside_update_episode retries a failed
           // background audio transfer without uploading the file again.
           const result = {
@@ -157,7 +171,8 @@ export function registerUploadTool(server: McpServer, { client, resolver, upload
             expires_at: upload.expires_at,
             ...(audio ? { audio } : {}),
           };
-          if (episode === undefined) return ok(result);
+          // A photo with an episode was refused above; this tells the compiler the field is an episode's.
+          if (episode === undefined || field === 'photo_file_url') return ok(result);
           const changes: EpisodeFields = {};
           changes[field] = upload.file_url;
           try {
@@ -211,7 +226,7 @@ async function openFile(path: string, dirs: readonly string[]) {
   const type = FILE_TYPES[extname(real).toLowerCase()];
   if (!type) {
     throw new ToolInputError(
-      `Fireside accepts .mp3 audio, .jpg, .jpeg, .png, .gif or .webp cover art, and .txt transcripts; ${basename(real)} is none of these.`,
+      `Fireside accepts .mp3 audio, .jpg, .jpeg, .png, .gif or .webp images, and .txt transcripts; ${basename(real)} is none of these.`,
     );
   }
   let handle: FileHandle;
@@ -268,8 +283,9 @@ function withSizeNote(error: unknown, size: number): unknown {
   if (error.details.status !== 413 && error.details.status !== 422) return error;
   return new ToolInputError(
     `${describeError(error)}\nThe file is ${size.toLocaleString('en-US')} bytes (${(size / 1e6).toFixed(1)} MB, ` +
-      `${(size / 2 ** 20).toFixed(1)} MiB). Fireside checks files against the plan's limits: cover art up to 1.91 MB, ` +
-      "transcripts up to 195 KB, and audio up to the plan's MP3 limit, which the Fireside dashboard shows where " +
+      `${(size / 2 ** 20).toFixed(1)} MiB). Fireside checks files against the plan's limits: cover art and header ` +
+      'images up to 1.91 MB, photos of people up to 488 KB, transcripts up to 195 KB, and audio ' +
+      "up to the plan's MP3 limit, which the Fireside dashboard shows where " +
       'episode audio is uploaded. If the file is larger, that is a likely cause.',
   );
 }

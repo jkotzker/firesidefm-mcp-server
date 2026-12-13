@@ -1,8 +1,8 @@
 /**
  * Reduces the Fireside API documentation to a list of facts (endpoints, table rows, JSON keys,
  * error codes, emphasised figures) so that a scheduled check can report what changed. Descriptions
- * are left out on purpose: the baseline lives in a public repository and should not republish
- * Fireside's prose. A hash of the full text still catches wording-only changes.
+ * are left out on purpose, apart from the values they name in code: the baseline lives in a public
+ * repository and should not republish Fireside's prose. A hash of the full text still catches wording-only changes.
  */
 
 import { createHash } from 'node:crypto';
@@ -70,25 +70,35 @@ function sections(main: string): Section[] {
 }
 
 function cells(row: string, tag: 'th' | 'td'): string[] {
-  return [...row.matchAll(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'gi'))].map((m) => plain(m[1] ?? ''));
+  return [...row.matchAll(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'gi'))].map((m) => m[1] ?? '');
 }
 
-function tableRows(html: string): string[] {
-  const lines: string[] = [];
+// Columns that hold prose.
+const PROSE = new Set(['description', 'meaning']);
+
+/** Each row without its prose, as a `row`, then each value the prose names in code, as a `value`. */
+function tableFacts(html: string): ['row' | 'value', string][] {
+  const facts: ['row' | 'value', string][] = [];
   for (const table of html.matchAll(/<table\b[\s\S]*?<\/table>/gi)) {
     const rows = [...table[0].matchAll(/<tr\b[\s\S]*?<\/tr>/gi)].map((m) => m[0]);
-    const header = rows.map((r) => cells(r, 'th')).find((h) => h.length > 0) ?? [];
+    const header = (rows.map((r) => cells(r, 'th')).find((h) => h.length > 0) ?? []).map(plain);
     for (const row of rows) {
       const values = cells(row, 'td');
       if (values.length === 0) continue;
       const kept = values.flatMap((value, i) => {
         const column = header[i] ?? `column ${i + 1}`;
-        return column.toLowerCase() === 'description' ? [] : [`${column}=${value}`];
+        return PROSE.has(column.toLowerCase()) ? [] : [`${column}=${plain(value)}`];
       });
-      lines.push(kept.join('; '));
+      facts.push(['row', kept.join('; ')]);
+      // Allowed values, such as the kinds of file Upload a File takes, are often listed only in the prose.
+      const prose = values.filter((_, i) => PROSE.has((header[i] ?? '').toLowerCase())).join(' ');
+      for (const m of prose.matchAll(/<code>([\s\S]*?)<\/code>/gi)) {
+        const named = plain(m[1] ?? '');
+        if (/^[\w./-]+$/.test(named)) facts.push(['value', `${plain(values[0] ?? '')}: ${named}`]);
+      }
     }
   }
-  return lines;
+  return facts;
 }
 
 function jsonPaths(value: unknown, prefix: string, out: string[]): void {
@@ -137,7 +147,7 @@ export function docsFingerprint(html: string): string[] {
       for (const path of paths) at('json', path);
       for (const m of text.matchAll(/"code"\s*:\s*"([^"]+)"/g)) at('code', m[1] ?? '');
     }
-    for (const row of tableRows(section.html)) at('row', row);
+    for (const [kind, fact] of tableFacts(section.html)) at(kind, fact);
     for (const m of section.html.matchAll(/\bcode\s*<code>([a-z0-9_]+)<\/code>/gi)) at('code', m[1] ?? '');
     for (const m of section.html.matchAll(/<strong>([\s\S]*?)<\/strong>/gi)) at('fact', plain(m[1] ?? ''));
   }

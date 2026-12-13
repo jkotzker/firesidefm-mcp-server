@@ -496,19 +496,60 @@ describe('fireside_upload_file', () => {
 
   it("uploads the podcast's cover art and leaves attaching it to fireside_update_podcast", async () => {
     const { call, requests } = await open([uploadRoute('podcast_cover', 'image/png'), putRoute]);
-    const result = await call({ podcast: POD, path: join(allowed, 'cover.png'), podcast_cover: true });
+    const result = await call({ podcast: POD, path: join(allowed, 'cover.png'), image_kind: 'podcast_cover' });
     expect(result.isError).toBeFalsy();
     expect(requests.map((r) => r.method)).toEqual(['POST', 'PUT']);
     expect(requests[0]!.body).toMatchObject({ kind: 'podcast_cover', filename: 'cover.png', content_type: 'image/png' });
     expect(result.structuredContent).toMatchObject({ kind: 'podcast_cover', field: 'cover_file_url', file_url: FILE_URL });
   });
 
+  it('uploads a header image and attaches it to the episode', async () => {
+    const { call, requests } = await open([
+      uploadRoute('header', 'image/png'),
+      putRoute,
+      { method: 'PATCH', path: `podcasts/${POD}/episodes/${EP}`, body: fixture('episode') },
+    ]);
+    const result = await call({ podcast: POD, episode: EP, path: join(allowed, 'cover.png'), image_kind: 'header' });
+    expect(result.isError).toBeFalsy();
+    expect(requests[0]!.body).toMatchObject({ kind: 'header', filename: 'cover.png', content_type: 'image/png' });
+    expect(requests[2]!.body).toEqual({ header_file_url: FILE_URL });
+    expect(result.structuredContent).toMatchObject({ kind: 'header', field: 'header_file_url', episode: { token: EP } });
+  });
+
+  it("uploads a person's photo and names the field the people tools take", async () => {
+    const { call, requests } = await open([uploadRoute('photo', 'image/png'), putRoute]);
+    const result = await call({ podcast: POD, path: join(allowed, 'cover.png'), image_kind: 'photo' });
+    expect(result.isError).toBeFalsy();
+    expect(requests[0]!.body).toMatchObject({ kind: 'photo' });
+    expect(result.structuredContent).toMatchObject({ kind: 'photo', field: 'photo_file_url', file_url: FILE_URL });
+  });
+
+  it('still treats an image as episode cover art when image_kind is left out', async () => {
+    const { call, requests } = await open([uploadRoute('cover', 'image/png'), putRoute]);
+    const result = await call({ podcast: POD, path: join(allowed, 'cover.png') });
+    expect(requests[0]!.body).toMatchObject({ kind: 'cover' });
+    expect(result.structuredContent).toMatchObject({ field: 'cover_file_url' });
+  });
+
+  it('names the photo limit when Fireside refuses the size of a photo', async () => {
+    const { call } = await open([
+      { method: 'POST', path: `podcasts/${POD}/uploads`, status: 422, body: { error: { message: 'Too large', code: 'validation_failed' } } },
+    ]);
+    const result = await call({ podcast: POD, path: join(allowed, 'cover.png'), image_kind: 'photo' });
+    expect(text(result)).toContain('photos of people up to 488 KB');
+  });
+
   it.each([
-    ['a podcast cover that is not an image', { path: () => join(allowed, 'episode.mp3') }, 'must be a .jpg'],
-    ['a podcast cover with an episode', { path: () => join(allowed, 'cover.png'), episode: EP }, 'not attached to an episode'],
+    ['a podcast cover that is not an image', { path: () => join(allowed, 'episode.mp3') }, 'is not an image'],
+    ['a podcast cover with an episode', { path: () => join(allowed, 'cover.png'), episode: EP }, 'fireside_update_podcast as cover_file_url'],
+    [
+      'a photo with an episode',
+      { path: () => join(allowed, 'cover.png'), episode: EP, image_kind: 'photo' },
+      'fireside_add_person or fireside_update_person as photo_file_url',
+    ],
   ])('refuses %s before calling Fireside', async (_label, { path, ...rest }, message) => {
     const { call, requests } = await open([]);
-    const result = await call({ podcast: POD, path: path(), podcast_cover: true, ...rest });
+    const result = await call({ podcast: POD, path: path(), image_kind: 'podcast_cover', ...rest });
     expect(text(result)).toContain(message);
     expect(requests).toHaveLength(0);
   });

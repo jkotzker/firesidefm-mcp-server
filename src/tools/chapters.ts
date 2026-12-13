@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 
 import { chapterSchema } from '../fireside/schemas.js';
-import { episodeArg, guarded, ok, pick, podcastArg, type ToolDeps } from './common.js';
+import { episodeArg, guarded, ok, pick, podcastArg, startArg, type ToolDeps } from './common.js';
 import { ToolInputError } from './errors.js';
 
 const AUDIO_CHAPTERS =
@@ -13,9 +13,9 @@ const LIVE =
   "Changes reach the episode's feed right away and are written into its MP3 in the background. Chapters that start " +
   'after the audio ends are left out of the MP3.';
 
-const start = z
-  .union([z.number().int().min(0), z.string().trim().min(1)])
-  .describe('When the chapter starts: whole seconds, like 330, or a timecode string, like "05:30" or "1:02:03".');
+const start = startArg.describe(
+  'When the chapter starts: whole seconds, like 330, or a timecode string, like "05:30" or "1:02:03".',
+);
 const title = z.string().trim().min(1).max(1000).describe('The chapter title, up to 1,000 characters.');
 const chapterArg = z.string().trim().min(1).describe('The chapter token, from fireside_list_chapters.');
 

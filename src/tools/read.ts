@@ -113,7 +113,7 @@ export function registerReadTools(server: McpServer, { client, resolver }: ToolD
       title: 'Get episode',
       description:
         'Get every field of one episode, including its show notes (description), audio, transcript and chapters URLs, ' +
-        'hosts and guests, and web player. preview_url is a private link: anyone who has it can play the episode ' +
+        'hosts and guests, tags, sponsor reads, and web player. preview_url is a private link: anyone who has it can play the episode ' +
         'before release, so share it only when the user asks for it.',
       inputSchema: z.strictObject({ podcast: podcastArg(resolver), episode: episodeArg }),
       outputSchema: episodeSchema,

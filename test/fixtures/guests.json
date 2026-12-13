@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "token": "f27a8b9c-0000-4000-8000-000000000022",
+      "name": "Sam Lee",
+      "url": null,
+      "visible": false,
+      "photo_url": null,
+      "bio": null,
+      "email": "sam@example.com",
+      "twitter": null,
+      "instagram": null,
+      "facebook": null,
+      "linkedin": null,
+      "bluesky": null,
+      "threads": null,
+      "tiktok": null,
+      "youtube_url": null,
+      "mastodon_url": null,
+      "twitch_url": null,
+      "substack_url": null,
+      "created_at": "2026-01-04T15:00:00Z",
+      "updated_at": "2026-10-12T15:00:00Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "per_page": 100,
+    "max_per_page": 100,
+    "previous": null,
+    "next": null
+  }
+}
