@@ -1,6 +1,6 @@
 # firesidefm-mcp-server
 
-An [MCP](https://modelcontextprotocol.io) server for the [Fireside.fm](https://fireside.fm) podcast hosting API. It lets an MCP host such as Claude Code or Claude Desktop read your podcasts, episodes, and download statistics (including downloads by platform, app, and location); create, edit, publish, and unpublish episodes; manage episode chapters and links; change your podcast's description, cover art, and episode defaults; and upload episode audio, cover art, and transcripts, as well as the podcast's cover art.
+An [MCP](https://modelcontextprotocol.io) server for the [Fireside.fm](https://fireside.fm) podcast hosting API. It lets an MCP host such as Claude Code or Claude Desktop read your podcasts, episodes, and download statistics (including downloads by platform, app, and location); create, edit, publish, and unpublish episodes; manage episode chapters and links, hosts, guests, and sponsors; change your podcast's description, cover art, and episode defaults; and upload episode audio, images, and transcripts, as well as the podcast's cover art and photos of hosts and guests.
 
 This is an unofficial project. It is not affiliated with or endorsed by Fireside.
 
@@ -19,7 +19,7 @@ Fireside also runs an MCP server of its own, at `https://fireside.fm/mcp`, descr
 - Node.js 22 or later
 - A Fireside API key, created at <https://app.fireside.fm/api_tokens>
 
-A **Read Only** key enables the read tools; a **Read/Write** key also enables the tools that change episodes, chapters, links, and podcast settings. Use a Read Only key unless you want your assistant to make changes. A key covers every podcast on your Fireside account. A key can be switched between Read Only and Read/Write under Account > API Keys; restart the server afterwards, since it chooses its tools when it starts.
+A **Read Only** key enables the read tools; a **Read/Write** key also enables the tools that change episodes, chapters, links, hosts, guests, sponsors, and podcast settings. Use a Read Only key unless you want your assistant to make changes. A key covers every podcast on your Fireside account. A key can be switched between Read Only and Read/Write under Account > API Keys; restart the server afterwards, since it chooses its tools when it starts.
 
 ## Configuration
 
@@ -85,16 +85,18 @@ Podcasts and episodes can be named by token or by slug. An episode's slug defaul
 | `fireside_list_podcasts` | | Podcasts you own or collaborate on. |
 | `fireside_get_podcast` | | One podcast's details and all-time downloads, and the episode defaults for an owner, admin, or manager. |
 | `fireside_list_episodes` | | Episodes, newest first, including drafts and scheduled ones; filter by status. |
-| `fireside_get_episode` | | Every field of one episode, including show notes. |
+| `fireside_get_episode` | | Every field of one episode, including show notes, tags, hosts, guests, and sponsor reads. |
 | `fireside_get_episode_metrics` | | Downloads per episode at 1, 7, 14, 30 and 90 days, Spotify, and total. |
 | `fireside_get_monthly_downloads` | | Downloads per calendar month and the all-time total. |
 | `fireside_get_daily_downloads` | | Downloads per day for the podcast or one episode, with Spotify counted separately; up to a year per call. |
 | `fireside_get_download_breakdown` | | All-time downloads by platform, app, country, or region, for the podcast or one episode. Needs a plan with Advanced Metrics. |
 | `fireside_list_chapters` | | An episode's chapters, and whether they have been written into its MP3 yet. |
 | `fireside_list_links` | | An episode's links, in order, with click counts where Fireside reports them. |
-| `fireside_create_episode` | ✓ | Create a private draft episode, optionally with audio, cover art and a transcript. |
-| `fireside_update_episode` | ✓ | Change title, subtitle, slug, show notes, season, type, explicit flag, audio, cover art or transcript. |
-| `fireside_upload_file` | ✓ | Upload an MP3, cover image (JPG, PNG, GIF, or WebP), or plain-text transcript from `FIRESIDE_UPLOAD_DIRS`, and attach it to an episode or return a `file_url` for create and update; or upload the podcast's cover art for `fireside_update_podcast`. |
+| `fireside_list_people` | | Hosts or guests, searchable by name. Email addresses, bios, and social accounts are included only on request. |
+| `fireside_list_sponsors` | | Sponsors and their campaigns. |
+| `fireside_create_episode` | ✓ | Create a private draft episode, optionally with audio, images, a transcript, tags, hosts, guests, and sponsor reads. |
+| `fireside_update_episode` | ✓ | Change title, subtitle, slug, show notes, season, type, explicit flag, tags, hosts, guests, sponsor reads, audio, cover art, header image, or transcript. |
+| `fireside_upload_file` | ✓ | Upload an MP3, image (JPG, PNG, GIF, or WebP), or plain-text transcript from `FIRESIDE_UPLOAD_DIRS`, and attach it to an episode or return a `file_url` for create and update; or upload the podcast's cover art or a person's photo for the tools that take them. |
 | `fireside_publish_episode` | ✓ | Publish now, schedule, or backdate; public or unlisted. |
 | `fireside_unpublish_episode` | ✓ | Return an episode to a private draft. |
 | `fireside_set_chapters` | ✓ | Replace an episode's whole chapter list. |
@@ -105,6 +107,12 @@ Podcasts and episodes can be named by token or by slug. An episode's slug defaul
 | `fireside_add_link` | ✓ | Add one link to the end of the list. |
 | `fireside_update_link` | ✓ | Change one link's URL, title, or excerpt. |
 | `fireside_delete_link` | ✓ | Delete one link and its click count. |
+| `fireside_add_person` | ✓ | Add a host or guest. |
+| `fireside_update_person` | ✓ | Change a host's or guest's details, photo, or visibility, or retire a host. |
+| `fireside_add_sponsor` | ✓ | Add a sponsor. |
+| `fireside_update_sponsor` | ✓ | Change a sponsor's name, URL, or visibility. |
+| `fireside_add_campaign` | ✓ | Add a campaign, one read a sponsor buys, to a sponsor. |
+| `fireside_update_campaign` | ✓ | Change a campaign's name, URL, message, script, or promo code on every episode that carries it. |
 | `fireside_update_podcast` | ✓ | Change the podcast's subtitle, description, cover art, or episode defaults. |
 
 `fireside_get_episode` includes the episode's preview link, which plays the episode for anyone who has it, even before release.
@@ -113,6 +121,8 @@ Before uploading an MP3, the server reads its headers. A file that holds no MP3 
 
 Chapters and links take effect in the episode's feed and page right away. Chapters are then written into the episode's MP3 in the background, and `audio_chapters` shows whether that has happened. The replace tools change the whole list or nothing: a chapter or link left out is deleted, and one sent without its token is added as new, so a link loses its click count unless its token is sent. Changes to the podcast's settings and cover art appear on its website and in its RSS feed right away.
 
+An episode's tags, hosts, guests, and sponsor reads are each changed as a whole list: the list sent replaces the one the episode has, and an empty list clears it. A new draft starts with the podcast's visible, active hosts unless hosts are given.
+
 Uploaded audio transfers to the episode in the background; `audio_status` on the episode shows `processing`, then `ready` or `failed` (with `audio_error`). Cover art and transcripts are attached during the call. Large audio files can take longer to upload than an MCP host allows for a tool call; in Claude Code, raise the limit with the `MCP_TOOL_TIMEOUT` environment variable (milliseconds).
 
 ## Limitations
@@ -120,9 +130,9 @@ Uploaded audio transfers to the episode in the background; `audio_status` on the
 These come from the Fireside API itself:
 
 - Publishing an episode without audio fails.
-- Files must fit your plan's limits: cover art up to 1.91 MB, transcripts up to 195 KB, and audio within your plan's MP3 limit. Podcast cover art must be square and at least 1400 pixels wide.
+- Files must fit your plan's limits: cover art and header images up to 1.91 MB, photos of hosts and guests up to 488 KB, transcripts up to 195 KB, and audio within your plan's MP3 limit. Podcast cover art must be square and at least 1400 pixels wide.
 - An MP3 uploaded with chapters of its own replaces the episode's chapters. Chapters that start after the audio ends are left out of the MP3.
-- Episodes cannot be deleted. A podcast's title, web address, custom domain, and RSS feed cannot be changed.
+- Episodes, hosts, guests, sponsors, and campaigns cannot be deleted; delete them in the Fireside dashboard. Guests need a plan with guests, and sponsors a plan with sponsors. A podcast's title, web address, custom domain, and RSS feed cannot be changed.
 - Downloads by platform, app, and location cover all time and cannot be limited to a date range.
 - Publishing also posts to the podcast's connected social accounts when the episode is set to do so in the dashboard. The API cannot see or change that setting.
 - Daily downloads come back at most 90 days per request. The server combines requests, so one call covers up to a year; ask for longer periods in parts.
