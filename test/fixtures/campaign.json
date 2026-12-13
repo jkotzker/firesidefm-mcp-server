@@ -1,0 +1,11 @@
+{
+  "data": {
+    "token": "b2c3d4e5-0000-4000-8000-000000000032",
+    "title": "Cloud Backup",
+    "url": "https://example.com/podcast",
+    "message": "Unlimited backup for your computer.",
+    "script": null,
+    "promo_code": "EXAMPLE",
+    "visible": true
+  }
+}

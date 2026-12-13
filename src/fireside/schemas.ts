@@ -1,6 +1,6 @@
 import * as z from 'zod/v4';
 
-// Response shapes as documented at https://fireside.fm/docs/api (captured 2026-10-13, extended 2026-11-17).
+// Response shapes as documented at https://fireside.fm/docs/api (captured 2026-10-13, extended 2026-12-12).
 // Objects are loose: fields the docs don't list yet pass through instead of failing the parse,
 // because the API is young and still growing. Documented fields are typed as documented.
 
@@ -58,7 +58,25 @@ export const podcastSchema = z.looseObject({
 });
 export type Podcast = z.infer<typeof podcastSchema>;
 
-const person = z.looseObject({ name: z.string(), url: nullableString });
+// token, visible and photo_url were added to the API in 2026-12; optional, so that a response without them still reads.
+const person = z.looseObject({
+  token: z.string().optional(),
+  name: z.string(),
+  url: nullableString,
+  visible: z.boolean().optional(),
+  photo_url: nullableString.optional(),
+});
+
+export const sponsorshipSchema = z.looseObject({
+  token: z.string(),
+  campaign_token: z.string(),
+  campaign_title: z.string(),
+  sponsor_token: z.string(),
+  sponsor_title: z.string(),
+  // A sponsorship can be added without a start.
+  start: z.number().int().nullable().optional(),
+  timecode: nullableString.optional(),
+});
 
 export const episodeSchema = z.looseObject({
   token: z.string(),
@@ -85,6 +103,8 @@ export const episodeSchema = z.looseObject({
   guid: z.string(),
   // Documented as the podcast's artwork when the episode has none, and podcast artwork can be null.
   artwork_url: nullableString,
+  // The episode's own header image; null when it uses the podcast's.
+  header_url: nullableString.optional(),
   transcript_url: nullableString,
   chapters_url: nullableString,
   player_url: z.string(),
@@ -96,6 +116,8 @@ export const episodeSchema = z.looseObject({
   guests: z.array(person),
   // Documented on Get Episode and Create Episode; list results and other write responses may omit it.
   description: nullableString.optional(),
+  tags: z.array(z.string()).optional(),
+  sponsorships: z.array(sponsorshipSchema).optional(),
 });
 export type Episode = z.infer<typeof episodeSchema>;
 
@@ -201,6 +223,53 @@ export const linkSchema = z.looseObject({
   excerpt: nullableString,
   // Only when click tracking is on and the key belongs to the owner or a manager.
   clicks: z.number().int().optional(),
+});
+
+/** A host or guest. Lists and single records carry the same fields; `retired` is for hosts only. */
+export const personSchema = z.looseObject({
+  token: z.string(),
+  name: z.string(),
+  url: nullableString,
+  visible: z.boolean(),
+  photo_url: nullableString,
+  retired: z.boolean().optional(),
+  // Always sent, but optional here: the tools leave them out of results unless they were asked for or
+  // changed, and their output is checked against this schema too.
+  bio: nullableString.optional(),
+  email: nullableString.optional(),
+  twitter: nullableString.optional(),
+  instagram: nullableString.optional(),
+  facebook: nullableString.optional(),
+  linkedin: nullableString.optional(),
+  bluesky: nullableString.optional(),
+  threads: nullableString.optional(),
+  tiktok: nullableString.optional(),
+  youtube_url: nullableString.optional(),
+  mastodon_url: nullableString.optional(),
+  twitch_url: nullableString.optional(),
+  substack_url: nullableString.optional(),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
+});
+export type Person = z.infer<typeof personSchema>;
+
+export const campaignSchema = z.looseObject({
+  token: z.string(),
+  title: z.string(),
+  url: nullableString,
+  message: nullableString,
+  script: nullableString,
+  promo_code: nullableString,
+  visible: z.boolean(),
+});
+
+export const sponsorSchema = z.looseObject({
+  token: z.string(),
+  title: z.string(),
+  url: nullableString,
+  visible: z.boolean(),
+  // Documented on List Sponsors; the docs do not say what adding or updating a sponsor returns.
+  campaigns: z.array(campaignSchema).optional(),
 });
 
 export const linksEnvelope = z.looseObject({ data: z.array(linkSchema) });

@@ -8,7 +8,9 @@ import {
   type Podcast,
   paginationSchema,
   podcastSchema,
+  sponsorshipSchema,
 } from '../fireside/schemas.js';
+import { pick } from './common.js';
 
 // List tools return trimmed records so a page of results stays small in the model's context;
 // the get tools return everything Fireside sends.
@@ -83,16 +85,28 @@ export function episodeSummary(e: Episode): z.infer<typeof episodeSummarySchema>
   };
 }
 
+const writtenPerson = z.object({ token: z.string().optional(), name: z.string(), visible: z.boolean().optional() });
+
 /**
- * What the write tools return: the summary plus the show notes, without the private preview link.
- * The docs promise `description` only from Create and Get, so it is left out rather than reported
- * as null when a response doesn't carry it.
+ * What the write tools return: the summary plus the show notes, people, tags and sponsor reads, without
+ * the private preview link. The docs promise `description`, `tags` and `sponsorships` only from Create
+ * and Get, so each is left out rather than reported as empty when a response doesn't carry it.
  */
-export const writtenEpisodeSchema = episodeSummarySchema.extend({ description: z.string().nullable().optional() });
+export const writtenEpisodeSchema = episodeSummarySchema.extend({
+  description: z.string().nullable().optional(),
+  hosts: z.array(writtenPerson),
+  guests: z.array(writtenPerson),
+  tags: z.array(z.string()).optional(),
+  sponsorships: z.array(sponsorshipSchema).optional(),
+});
 
 export function writtenEpisode(e: Episode): z.infer<typeof writtenEpisodeSchema> {
-  const summary = episodeSummary(e);
-  return e.description === undefined ? summary : { ...summary, description: e.description };
+  return {
+    ...episodeSummary(e),
+    ...pick(e, 'description', 'tags', 'sponsorships'),
+    hosts: e.hosts.map((p) => ({ name: p.name, ...pick(p, 'token', 'visible') })),
+    guests: e.guests.map((p) => ({ name: p.name, ...pick(p, 'token', 'visible') })),
+  };
 }
 
 export const episodeMetricsSummarySchema = z.object({

@@ -41,6 +41,9 @@ export const episodeArg = z
   .min(1)
   .describe('Episode token (UUID) or slug, as shown by fireside_list_episodes. Slugs default to the episode number but can be customised (e.g. s02e04); check fireside_list_episodes when unsure.');
 
+/** A position in an episode's audio, for chapters and sponsor reads. */
+export const startArg = z.union([z.number().int().min(0), z.string().trim().min(1)]);
+
 export function pageArgs(maxPerPage: number, defaultPerPage: number) {
   return {
     page: z.number().int().min(1).optional().describe('Page number, from 1. Defaults to 1.'),

@@ -15,6 +15,8 @@ export class FiresideApiError extends Error {
       retryAfterSeconds?: number;
       /** The episode an `upload_failed` error says was saved apart from the file. */
       savedEpisode?: { token: string; slug: string };
+      /** The host or guest an `upload_failed` error says was saved apart from the photo. */
+      savedPerson?: { token: string; name: string };
       method: string;
       path: string;
     },

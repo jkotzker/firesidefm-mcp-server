@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 
 import type { EpisodeFields } from '../fireside/client.js';
-import { episodeArg, guarded, ok, pick, podcastArg, type ToolDeps } from './common.js';
+import { episodeArg, guarded, ok, pick, podcastArg, startArg, type ToolDeps } from './common.js';
 import { ToolInputError } from './errors.js';
 import { writtenEpisode, writtenEpisodeSchema } from './shape.js';
 
@@ -32,6 +32,44 @@ const episodeFields = {
     .min(1)
     .optional()
     .describe('Plain-text transcript: a file_url from fireside_upload_file.'),
+  header_file_url: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Header image for the episode's page on the podcast's website, separate from its cover art: a file_url from " +
+        'fireside_upload_file with image_kind header. Only some plans and website themes show one.',
+    ),
+  tags: z
+    .array(z.string().trim().min(1))
+    .optional()
+    .describe('The complete list of tags, e.g. ["interview"]. Fireside stores them in lower case. [] clears them.'),
+  host_tokens: z
+    .array(z.string().trim().min(1))
+    .optional()
+    .describe(
+      'The complete list of hosts, as tokens from fireside_list_people. [] removes them all. A new episode without ' +
+        "this starts with the podcast's visible, active hosts.",
+    ),
+  guest_tokens: z
+    .array(z.string().trim().min(1))
+    .optional()
+    .describe('The complete list of guests, as tokens from fireside_list_people. [] removes them all.'),
+  sponsorships: z
+    .array(
+      z.strictObject({
+        campaign_token: z.string().trim().min(1).describe('A campaign token, from fireside_list_sponsors.'),
+        start: startArg
+          .nullable()
+          .optional()
+          .describe('When the read starts: whole seconds, like 750, or a timecode string, like "12:30". null or omitted: no start.'),
+      }),
+    )
+    .optional()
+    .describe(
+      'The complete list of sponsor reads in the episode. To keep a read, send its campaign_token and its current ' +
+        'start. [] removes them all. Needs a plan with sponsors.',
+    ),
 };
 const FIELD_KEYS = Object.keys(episodeFields) as (keyof typeof episodeFields)[];
 
@@ -45,7 +83,8 @@ export function registerWriteTools(server: McpServer, { client, resolver }: Tool
       description:
         "Create a private draft episode, starting from the podcast's episode defaults. Nothing is published. " +
         'Audio, cover art and a transcript can be attached with file_url values from fireside_upload_file; an ' +
-        'episode needs audio before it can be published. Without a slug, the next episode number is used.',
+        'episode needs audio before it can be published. Without a slug, the next episode number is used, and ' +
+        "without host_tokens the podcast's visible, active hosts are added.",
       inputSchema: z.strictObject({ podcast: podcastArg(resolver), ...episodeFields }),
       ...output,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -63,8 +102,11 @@ export function registerWriteTools(server: McpServer, { client, resolver }: Tool
     {
       title: 'Update episode',
       description:
-        "Change an episode's title, subtitle, slug, show notes, season, type or explicit flag, or its audio, cover " +
-        'art or transcript (file_url values from fireside_upload_file), leaving other fields alone. ' +
+        "Change an episode's title, subtitle, slug, show notes, season, type or explicit flag, its tags, hosts, " +
+        'guests or sponsor reads, or its audio, cover art, header image or transcript (file_url values from ' +
+        'fireside_upload_file), leaving other fields alone. tags, host_tokens, guest_tokens and sponsorships each ' +
+        "replace the episode's whole list, so to add or remove one, read the current list with fireside_get_episode " +
+        'and send all of it with the change. ' +
         'Changes to a published episode go live immediately, and a new slug changes its public URL. ' +
         'Release date and visibility change only through fireside_publish_episode and fireside_unpublish_episode.',
       inputSchema: z.strictObject({ podcast: podcastArg(resolver), episode: episodeArg, ...episodeFields }),
@@ -149,5 +191,14 @@ export function registerWriteTools(server: McpServer, { client, resolver }: Tool
 
 /** The episode fields among a tool's arguments; typed so the Zod shape must stay assignable to EpisodeFields. */
 function fields(args: z.infer<z.ZodObject<typeof episodeFields>>): EpisodeFields {
-  return pick(args, ...FIELD_KEYS);
+  const { sponsorships, ...rest } = pick(args, ...FIELD_KEYS);
+  if (sponsorships === undefined) return rest;
+  // fireside_get_episode shows a read without a start as null, which the API does not document as input.
+  return {
+    ...rest,
+    sponsorships: sponsorships.map(({ campaign_token, start }) => ({
+      campaign_token,
+      ...(start === null || start === undefined ? {} : { start }),
+    })),
+  };
 }

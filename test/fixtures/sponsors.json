@@ -1,0 +1,28 @@
+{
+  "data": [
+    {
+      "token": "a1b2c3d4-0000-4000-8000-000000000031",
+      "title": "Example Backup",
+      "url": "https://example.com",
+      "visible": true,
+      "campaigns": [
+        {
+          "token": "b2c3d4e5-0000-4000-8000-000000000032",
+          "title": "Cloud Backup",
+          "url": "https://example.com/podcast",
+          "message": "Unlimited backup for your computer.",
+          "script": null,
+          "promo_code": "EXAMPLE",
+          "visible": true
+        }
+      ]
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "per_page": 50,
+    "max_per_page": 50,
+    "previous": null,
+    "next": null
+  }
+}
