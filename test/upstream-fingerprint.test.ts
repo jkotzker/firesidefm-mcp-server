@@ -97,6 +97,22 @@ curl https://example.test</code></pre>`;
     expect(joined).not.toContain('Nope');
   });
 
+  it('leaves out the prose of a Meaning column too', () => {
+    const states = `<h2 id="states">States</h2>
+  <table><thead><tr><th>Value</th><th>Meaning</th></tr></thead>
+  <tbody><tr><td><code>ready</code></td><td>The widget is done</td></tr></tbody></table>`;
+    const found = docsFingerprint(page({ extra: states }));
+    expect(found).toContain('row states Value=ready');
+    expect(found.join('\n')).not.toContain('The widget is done');
+  });
+
+  it('records the values named in code inside a description, without its prose', () => {
+    const kinds = UPLOADS.replace('What it is', '<code>audio</code> (a sound), or <code>photo</code>, like <code>a b</code>');
+    const found = docsFingerprint(page({ extra: kinds }));
+    expect(found.filter((l) => l.startsWith('value '))).toEqual(['value uploads kind: audio', 'value uploads kind: photo']);
+    expect(found.join('\n')).not.toContain('a sound');
+  });
+
   it('ignores per-request tokens and content outside <main>', () => {
     expect(docsFingerprint(page({ csrf: 'token-two' }))).toEqual(lines);
   });

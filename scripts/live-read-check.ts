@@ -21,6 +21,7 @@ import { FiresideApiError } from '../src/fireside/errors.js';
 import {
   breakdownEnvelope,
   breakdownRowSchema,
+  campaignSchema,
   chapterSchema,
   dailyDownloadsEnvelope,
   dailyDownloadsSchema,
@@ -32,7 +33,9 @@ import {
   monthlyDownloadsEnvelope,
   monthlyDownloadsSchema,
   paginationSchema,
+  personSchema,
   podcastSchema,
+  sponsorSchema,
 } from '../src/fireside/schemas.js';
 
 const KEYCHAIN_SERVICE = 'firesidefm-mcp-server';
@@ -66,6 +69,16 @@ function compareKeys(label: string, value: unknown, schema: z.ZodObject) {
   console.log(
     `     ${label}: ${actual.length} fields; undocumented: ${extra.join(', ') || 'none'}; absent: ${missing.join(', ') || 'none'}`,
   );
+}
+
+/** The docs tie plan_required to changes; if reads answer with it too, that is a finding, not a reason to stop. */
+async function unlessPlanLacksIt(label: string, check: () => Promise<void>) {
+  try {
+    await check();
+  } catch (error) {
+    if (!(error instanceof FiresideApiError) || error.details.code !== 'plan_required') throw error;
+    report(label, true, "plan_required: the podcast's plan does not include this");
+  }
 }
 
 async function direct(token: string) {
@@ -117,6 +130,22 @@ async function direct(token: string) {
     report('GET episodes/:episode', false, 'no published episode on page 1 to read');
   }
 
+  // Counts and field names only: these lists hold people's contact details and sponsors' terms.
+  for (const role of ['host', 'guest'] as const) {
+    await unlessPlanLacksIt(`GET ${role}s`, async () => {
+      const people = await client.listPeople(pod.token, role, { per_page: 5 });
+      report(`GET ${role}s`, true, `${people.data.length} on page 1`);
+      if (people.data[0]) compareKeys(role, people.data[0], personSchema);
+    });
+  }
+  await unlessPlanLacksIt('GET sponsors', async () => {
+    const sponsors = await client.listSponsors(pod.token, { per_page: 5 });
+    report('GET sponsors', true, `${sponsors.data.length} on page 1`);
+    if (sponsors.data[0]) compareKeys('sponsor', sponsors.data[0], sponsorSchema);
+    const campaign = sponsors.data.flatMap((s) => s.campaigns ?? [])[0];
+    if (campaign) compareKeys('campaign', campaign, campaignSchema);
+  });
+
   const metrics = await client.getEpisodeMetrics(pod.token, { per_page: 5 });
   report('GET metrics/episodes', true, `${metrics.data.length} item(s)`);
   if (metrics.data[0]) {
@@ -162,7 +191,7 @@ async function overMcp(token: string, podcastSlug: string, episodeSlug: string |
     report('protocol version', true, client.getNegotiatedProtocolVersion() ?? 'unknown');
     const { tools } = await client.listTools();
     const writes = tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name);
-    report('only read tools offered', tools.length === 11 && writes.length === 0, `${tools.length} tools; write tools: ${writes.join(', ') || 'none'}`);
+    report('only read tools offered', tools.length === 13 && writes.length === 0, `${tools.length} tools; write tools: ${writes.join(', ') || 'none'}`);
 
     const call = async (name: string, args: Record<string, unknown>) =>
       (await client.callTool({ name, arguments: args })) as CallToolResult;
