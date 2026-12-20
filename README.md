@@ -137,6 +137,7 @@ These come from the Fireside API itself:
 - Publishing also posts to the podcast's connected social accounts when the episode is set to do so in the dashboard. The API cannot see or change that setting.
 - Daily downloads come back at most 90 days per request. The server combines requests, so one call covers up to a year; ask for longer periods in parts.
 - Requests are limited to 120 per minute per key. The server waits out short rate-limit pauses and reports longer ones.
+- During brief maintenance, Fireside is read-only and refuses changes. The server waits out short maintenance pauses, retrying the change, and reports longer ones.
 
 ## Development
 
