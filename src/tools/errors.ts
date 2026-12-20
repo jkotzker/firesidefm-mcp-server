@@ -205,11 +205,21 @@ function hintFor(
     case 401:
       return 'Check FIRESIDE_API_TOKEN: the key may be mistyped or revoked.';
     case 403:
-      return 'Your role on this podcast, or your Fireside plan, does not allow this.';
+      return (
+        'Your role on this podcast, or your Fireside plan, does not allow this; or the API key is Read Only. ' +
+        'If the key was switched since this server started, restart the server.'
+      );
     case 404:
       return `Not found, or not accessible with this key. ${LISTS[subject]}`;
     case 429:
       return `Fireside's rate limit (120 requests per minute) was exceeded.${retryAfter === undefined ? '' : ` Retry after ${retryAfter} seconds.`}`;
+    case 503: {
+      const when = retryAfter === undefined ? 'in a few minutes' : `after ${retryAfter} seconds`;
+      // Fireside documents a 503 as maintenance during which changes are refused, so a refused write saved nothing.
+      return method === 'GET'
+        ? `Fireside is briefly unavailable. Try again ${when}.`
+        : `Fireside is briefly read-only for maintenance, so nothing was changed. Try again ${when}.`;
+    }
   }
   return undefined;
 }

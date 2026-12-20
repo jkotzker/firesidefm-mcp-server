@@ -187,7 +187,7 @@ export interface FiresideClientOptions {
   token: string;
   baseUrl?: string;
   fetch?: typeof fetch;
-  /** Retries after a 429, honouring Retry-After. */
+  /** Retries after a 429 or a 503, honouring Retry-After. */
   maxRateLimitRetries?: number;
   /** Longest Retry-After we will wait out; anything longer is returned as an error. */
   maxRetryAfterSeconds?: number;
@@ -542,8 +542,10 @@ export class FiresideClient {
 
       const error = toApiError(response, body, method, path);
       const wait = error.details.retryAfterSeconds;
-      // A 429 means the request was not processed, so retrying is safe for writes too.
-      if (response.status === 429 && attempt < this.#maxRetries && wait !== undefined && wait <= this.#maxRetryAfter) {
+      // A 429 (rate limit) and a 503 (read-only for maintenance) both mean the request was not processed,
+      // so retrying is safe for writes too.
+      const retryable = response.status === 429 || response.status === 503;
+      if (retryable && attempt < this.#maxRetries && wait !== undefined && wait <= this.#maxRetryAfter) {
         await this.#sleep(wait * 1000, options.signal);
         continue;
       }
@@ -622,9 +624,18 @@ function toApiError(response: Response, body: unknown, method: string, path: str
     }
     return new FiresideApiError(message, details);
   }
+  // Errors raised before a request reaches the API, such as an unknown path, come as a web page.
+  if (typeof body === 'string' && isHtml(response, body)) {
+    const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 100);
+    return new FiresideApiError(`Fireside returned a web page${title ? ` ("${title}")` : ''} instead of a JSON error.`, details);
+  }
   const snippet = (typeof body === 'string' ? body : body === undefined ? '' : JSON.stringify(body)).slice(0, 300);
   // The status is reported alongside the message, so the message carries only the body.
   return new FiresideApiError(snippet || 'Fireside returned no error details.', details);
+}
+
+function isHtml(response: Response, body: string): boolean {
+  return /\btext\/html\b/i.test(response.headers.get('content-type') ?? '') || /^\s*<(!doctype\s+html|html)\b/i.test(body);
 }
 
 /** The error message plus its cause: Node's fetch reports only "fetch failed" and keeps the reason in `cause`. */

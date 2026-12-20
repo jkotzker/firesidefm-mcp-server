@@ -173,12 +173,34 @@ describe('FiresideClient errors', () => {
     expect(error.details.fields).toEqual({ slug: ['has already been taken'] });
   });
 
-  it('handles a non-JSON error body', async () => {
-    const { c } = client([{ method: 'GET', path: 'me', status: 502, body: '<html>Bad Gateway</html>' }]);
+  it('handles a plain-text error body', async () => {
+    const { c } = client([
+      { method: 'GET', path: 'me', status: 502, body: 'Bad Gateway', headers: { 'Content-Type': 'text/plain' } },
+    ]);
     const error = (await c.getMe().catch((e: unknown) => e)) as FiresideApiError;
     expect(error.details.status).toBe(502);
-    expect(error.message).toBe('<html>Bad Gateway</html>');
+    expect(error.message).toBe('Bad Gateway');
     expect(describeError(error).match(/HTTP 502/g)).toHaveLength(1);
+  });
+
+  it('summarises a web page returned instead of a JSON error, by Content-Type or by its markup', async () => {
+    const page = '<!DOCTYPE html>\n<html><head><title>Page Not Found | Example</title></head><body>…</body></html>';
+    const { c } = client([
+      { method: 'GET', path: 'me', status: 404, body: page, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+      { method: 'GET', path: 'me', status: 502, body: '<html>Bad Gateway</html>' },
+    ]);
+    const notFound = (await c.getMe().catch((e: unknown) => e)) as FiresideApiError;
+    expect(notFound.message).toBe('Fireside returned a web page ("Page Not Found | Example") instead of a JSON error.');
+    expect(describeError(notFound)).not.toContain('<');
+    const gateway = (await c.getMe().catch((e: unknown) => e)) as FiresideApiError;
+    expect(gateway.message).toBe('Fireside returned a web page instead of a JSON error.');
+  });
+
+  it('mentions a Read Only key for a 403 without a code', async () => {
+    const { c } = client([{ method: 'POST', path: `podcasts/${POD}/episodes`, status: 403, body: { error: { message: 'Forbidden' } } }]);
+    const text = describeError(await c.createEpisode(POD, { title: 'x' }).catch((e: unknown) => e));
+    expect(text).toContain('or the API key is Read Only');
+    expect(text).toContain('restart the server');
   });
 
   it('keeps the body of a JSON error in an undocumented shape', async () => {
@@ -255,14 +277,51 @@ describe('FiresideClient rate limiting', () => {
     expect(sleeps).toEqual([]);
   });
 
-  it('never retries an error other than 429, even with Retry-After', async () => {
+  it('never retries an error other than 429 or 503, even with Retry-After', async () => {
     const { c, sleeps, requests } = client([
-      { method: 'POST', path: `podcasts/${POD}/episodes/${EP}/publish`, status: 503, body: 'down', headers: { 'Retry-After': '1' } },
+      { method: 'POST', path: `podcasts/${POD}/episodes/${EP}/publish`, status: 502, body: 'down', headers: { 'Retry-After': '1' } },
     ]);
     const error = (await c.publishEpisode(POD, EP).catch((e: unknown) => e)) as FiresideApiError;
-    expect(error.details.status).toBe(503);
+    expect(error.details.status).toBe(502);
     expect(requests).toHaveLength(1);
     expect(sleeps).toEqual([]);
+  });
+
+  // Fireside documents a 503 as a brief read-only period for maintenance: changes are refused, in plain text.
+  const maintenance: Route = {
+    method: 'POST',
+    path: `podcasts/${POD}/episodes/${EP}/publish`,
+    status: 503,
+    body: 'Fireside is in maintenance mode.',
+    headers: { 'Content-Type': 'text/plain', 'Retry-After': '5' },
+  };
+
+  it('waits out a maintenance 503 and retries the write', async () => {
+    const { c, sleeps, requests } = client([
+      maintenance,
+      { method: 'POST', path: `podcasts/${POD}/episodes/${EP}/publish`, body: fixture('episode') },
+    ]);
+    await c.publishEpisode(POD, EP);
+    expect(sleeps).toEqual([5000]);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('says a write refused for maintenance changed nothing, once the retries run out', async () => {
+    const { c, sleeps } = client([maintenance, maintenance, maintenance]);
+    const error = (await c.publishEpisode(POD, EP).catch((e: unknown) => e)) as FiresideApiError;
+    expect(sleeps).toEqual([5000, 5000]);
+    expect(error.details).toMatchObject({ status: 503, retryAfterSeconds: 5 });
+    const text = describeError(error);
+    expect(text).toContain('Fireside is in maintenance mode.');
+    expect(text).toContain('read-only for maintenance, so nothing was changed. Try again after 5 seconds.');
+    expect(text).not.toContain('may have been applied');
+  });
+
+  it('does not claim a failed read changed nothing when Fireside answers 503', async () => {
+    const { c } = client([{ method: 'GET', path: 'me', status: 503, body: 'Unavailable', headers: { 'Content-Type': 'text/plain' } }]);
+    const text = describeError(await c.getMe().catch((e: unknown) => e));
+    expect(text).toContain('Fireside is briefly unavailable. Try again in a few minutes.');
+    expect(text).not.toContain('nothing was changed');
   });
 
   it('does not wait out an unreasonably long Retry-After', async () => {
