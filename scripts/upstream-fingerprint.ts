@@ -58,15 +58,21 @@ interface Section {
   html: string;
 }
 
+// A section is an <h2> or <h3> with an id: the page has used both, and since December 2026 it groups
+// <h3 id> sections under <h2> headings without ids. Subheadings inside a section (Response, Parameters) have no id.
+const SECTION_HEADING = /<(h[23])\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/\1>/gi;
+
 function sections(main: string): Section[] {
-  const heading = /<h2\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/h2>/gi;
-  const found = [...main.matchAll(heading)];
-  if (found.length === 0) throw new Error('No <h2 id> headings in the documentation; the page layout changed.');
-  return found.map((match, i) => ({
-    id: match[1] ?? '',
-    title: plain(match[2] ?? ''),
-    html: main.slice((match.index ?? 0) + match[0].length, found[i + 1]?.index ?? main.length),
-  }));
+  const found = [...main.matchAll(SECTION_HEADING)];
+  if (found.length === 0) throw new Error('No <h2 id> or <h3 id> headings in the documentation; the page layout changed.');
+  return found.map((match, i) => {
+    const start = (match.index ?? 0) + match[0].length;
+    let end = found[i + 1]?.index ?? main.length;
+    // A group heading also ends the section, so the next group's title is not counted in this one.
+    const group = main.slice(start, end).search(/<h2\b/i);
+    if (group !== -1) end = start + group;
+    return { id: match[2] ?? '', title: plain(match[3] ?? ''), html: main.slice(start, end) };
+  });
 }
 
 function cells(row: string, tag: 'th' | 'td'): string[] {
@@ -193,6 +199,18 @@ export function hasChanges(diff: FingerprintDiff): boolean {
   return diff.added.length > 0 || diff.removed.length > 0 || diff.textChanged;
 }
 
+/**
+ * True when at least half of the baseline's sections are gone. Losing most of them at once more likely means
+ * the script no longer recognises the page than that the API lost them, as when the headings moved (issue #20).
+ */
+export function layoutLikelyChanged(diff: FingerprintDiff, current: readonly string[]): boolean {
+  const isSection = (line: string) => line.startsWith('section ');
+  const removed = diff.removed.filter(isSection).length;
+  const added = new Set(diff.added.filter(isSection));
+  const kept = current.filter((line) => isSection(line) && !added.has(line)).length;
+  return removed > 0 && removed >= kept;
+}
+
 /** A marker that identifies this exact state, so a daily run does not report the same change twice. */
 export function stateMarker(current: readonly string[]): string {
   return `<!-- upstream-watch:${createHash('sha256').update(current.join('\n')).digest('hex')} -->`;
@@ -204,6 +222,11 @@ export function report(diff: FingerprintDiff, current: readonly string[], baseli
     stateMarker(current),
     `The Fireside API documentation (${DOCS_URL}), the API version probes or the Fireside blog changed since the baseline in \`${baselinePath}\`.`,
   ];
+  if (layoutLikelyChanged(diff, current)) {
+    parts.push(
+      '**Most documented sections disappeared at once.** This usually means the page layout changed and `scripts/upstream-fingerprint.ts` no longer finds them, not that the API lost them. Check the page before treating the removals below as API changes; do not update the baseline until the script reads the page again.',
+    );
+  }
   if (diff.added.length > 0) parts.push(`### Added\n\n${list(diff.added)}`);
   if (diff.removed.length > 0) parts.push(`### Removed\n\n${list(diff.removed)}`);
   if (diff.textChanged) {

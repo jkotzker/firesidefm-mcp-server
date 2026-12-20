@@ -6,6 +6,7 @@ import {
   diffFingerprints,
   docsFingerprint,
   hasChanges,
+  layoutLikelyChanged,
   report,
   stateMarker,
 } from '../scripts/upstream-fingerprint.js';
@@ -113,13 +114,30 @@ curl https://example.test</code></pre>`;
     expect(found.join('\n')).not.toContain('a sound');
   });
 
+  it('reads sections that are <h3 id> headings grouped under <h2> headings without ids', () => {
+    // The layout Fireside moved to in December 2026: group headings, <h3 id> sections, <h4> subheadings.
+    const grouped = page()
+      .replace(/<h2 id="([^"]+)" class="mt-5">([^<]+)<\/h2>/g, '<h2>Group of $1</h2>\n<h3 id="$1">$2</h3>')
+      .replace('<h3>Response</h3>', '<h4>Response</h4>');
+    expect(grouped).not.toMatch(/<h2 id=/);
+    expect(docsFingerprint(grouped).slice(1)).toEqual(lines.slice(1));
+  });
+
+  it('ends a section at a group heading', () => {
+    const grouped = page({ extra: '<h2>Another <strong>group title</strong></h2>' }).replace(
+      /<h2 id="([^"]+)" class="mt-5">([^<]+)<\/h2>/g,
+      '<h3 id="$1">$2</h3>',
+    );
+    expect(docsFingerprint(grouped).join('\n')).not.toContain('group title');
+  });
+
   it('ignores per-request tokens and content outside <main>', () => {
     expect(docsFingerprint(page({ csrf: 'token-two' }))).toEqual(lines);
   });
 
   it('refuses a page whose layout it does not recognise', () => {
     expect(() => docsFingerprint('<html><body><h2 id="x">X</h2></body></html>')).toThrow(/No <main>/);
-    expect(() => docsFingerprint('<main><h2>X</h2></main>')).toThrow(/No <h2 id>/);
+    expect(() => docsFingerprint('<main><h2>X</h2><h4 id="y">Y</h4></main>')).toThrow(/No <h2 id> or <h3 id>/);
   });
 });
 
@@ -191,6 +209,21 @@ describe('report', () => {
   it('says when only the wording changed', () => {
     const reworded = docsFingerprint(page({ note: 'Changed.' }));
     expect(report(diffFingerprints(before, reworded), reworded, 'b.txt')).toContain('Only the documentation text changed');
+  });
+
+  it('warns that the layout probably changed when most sections disappear at once', () => {
+    const full = docsFingerprint(page({ extra: UPLOADS + DAILY }));
+    const unrecognised = docsFingerprint('<main><h2 id="widgets">List Widgets</h2></main>');
+    const diff = diffFingerprints(full, unrecognised);
+    expect(layoutLikelyChanged(diff, unrecognised)).toBe(true);
+    expect(report(diff, unrecognised, 'b.txt')).toContain('Most documented sections disappeared at once');
+  });
+
+  it('does not warn when one section of several is removed', () => {
+    const diff = diffFingerprints(after, before);
+    expect(diff.removed).toContain('section uploads Upload a Widget');
+    expect(layoutLikelyChanged(diff, before)).toBe(false);
+    expect(report(diff, before, 'b.txt')).not.toContain('Most documented sections');
   });
 
   it('gives each state its own marker', () => {
