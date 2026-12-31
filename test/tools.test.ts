@@ -263,6 +263,15 @@ describe('read tools', () => {
     expect(result.isError).toBe(true);
     expect(text(result)).toContain('HTTP 404');
     expect(text(result)).toContain('fireside_list_podcasts');
+    expect(text(result)).toContain('suspended, taken down, or whose subscription has ended');
+  });
+
+  it('describes the episode download windows as Fireside counts them', async () => {
+    const { client } = await open([]);
+    const { tools } = await client.listTools();
+    const description = tools.find((t) => t.name === 'fireside_get_episode_metrics')?.description;
+    expect(description).toContain('on the publish date');
+    expect(description).toContain("until the window's last day begins");
   });
 });
 
@@ -405,6 +414,26 @@ describe('write tools', () => {
     );
     const result = await call('fireside_update_episode', { podcast: POD, episode: EP, sponsorships: [] });
     expect(text(result)).toContain('sponsorships, guest_tokens and header_file_url');
+  });
+
+  it('explains that a podcast on hiatus can be read but its episodes cannot be changed', async () => {
+    const { call } = await open(
+      [
+        {
+          method: 'POST',
+          path: `podcasts/${POD}/episodes`,
+          status: 403,
+          body: { error: { message: 'Podcast is inactive', code: 'podcast_inactive' } },
+        },
+      ],
+      W,
+    );
+    const result = await call('fireside_create_episode', { podcast: POD, title: 'Hello' });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('on hiatus');
+    expect(text(result)).toContain('fireside_update_podcast still works');
+    // Fireside answers 404, not this code, for a suspended or taken-down podcast.
+    expect(text(result)).not.toMatch(/suspended|taken down/);
   });
 
   it('leaves tags and sponsorships out when a write response does not carry them', async () => {

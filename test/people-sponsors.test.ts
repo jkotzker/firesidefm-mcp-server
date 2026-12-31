@@ -167,6 +167,13 @@ describe('people', () => {
     expect(text(result)).toContain('need a Fireside plan with guests');
   });
 
+  it('explains podcast_inactive when a podcast on hiatus refuses a new host', async () => {
+    const { call } = await open([{ method: 'POST', path: HOSTS, ...refused('podcast_inactive', 403) }], W);
+    const result = await call('fireside_add_person', { podcast: POD, role: 'host', name: 'Sam Lee' });
+    expect(text(result)).toContain('on hiatus');
+    expect(text(result)).toContain('hosts, guests and sponsors cannot be changed');
+  });
+
   it('points to fireside_list_people for an unknown person token', async () => {
     const { call } = await open([{ method: 'PATCH', path: `${GUESTS}/${GUEST}`, ...refused('not_found', 404) }], W);
     const result = await call('fireside_update_person', { podcast: POD, role: 'guest', person: GUEST, bio: 'New' });
