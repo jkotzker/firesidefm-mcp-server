@@ -188,7 +188,10 @@ function hintFor(
         '(https://app.fireside.fm/api_tokens), then restart this server.'
       );
     case 'podcast_inactive':
-      return 'The podcast is on hiatus, suspended, or taken down: it can be read but not changed.';
+      return (
+        'The podcast is on hiatus: it can be read, but its episodes, hosts, guests and sponsors cannot be changed, ' +
+        'and the only file that can be uploaded is cover art for the podcast. fireside_update_podcast still works.'
+      );
     case 'audio_required':
       return (
         'Attach audio first, with fireside_upload_file if this server offers it, or in the Fireside dashboard. ' +
@@ -206,11 +209,16 @@ function hintFor(
       return 'Check FIRESIDE_API_TOKEN: the key may be mistyped or revoked.';
     case 403:
       return (
-        'Your role on this podcast, or your Fireside plan, does not allow this; or the API key is Read Only. ' +
+        'Your role on this podcast, or your Fireside plan, does not allow this; or the API key is Read Only; or ' +
+        'the podcast is on hiatus. ' +
         'If the key was switched since this server started, restart the server.'
       );
     case 404:
-      return `Not found, or not accessible with this key. ${LISTS[subject]}`;
+      // Fireside documents a 404 for every request about a podcast it no longer serves, readable or not.
+      return path.startsWith('podcasts/')
+        ? `Not found, or not accessible with this key. ${LISTS[subject]} A podcast that is suspended, taken down, ` +
+            'or whose subscription has ended also answers this way.'
+        : `Not found, or not accessible with this key. ${LISTS[subject]}`;
     case 429:
       return `Fireside's rate limit (120 requests per minute) was exceeded.${retryAfter === undefined ? '' : ` Retry after ${retryAfter} seconds.`}`;
     case 503: {

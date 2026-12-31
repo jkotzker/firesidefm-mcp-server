@@ -132,8 +132,10 @@ export function registerReadTools(server: McpServer, { client, resolver }: ToolD
     {
       title: 'Get episode downloads',
       description:
-        "Download counts for a podcast's published episodes, newest first: downloads within 1, 7, 14, 30 and 90 days " +
-        'of release (null until that much time has passed), Spotify streams, and all-time total (which includes Spotify).',
+        "Download counts for a podcast's published public episodes, newest first: downloads on the publish date " +
+        '(1_day), on it and the 7, 14, 30 and 90 days after it, Spotify streams, and all-time total (which includes ' +
+        "Spotify). Days are calendar days in the podcast's time zone. A 7, 14, 30 or 90-day count is null until the " +
+        "window's last day begins, and can still grow after that.",
       inputSchema: z.strictObject({ podcast: podcastArg(resolver), ...pageArgs(100, 25) }),
       outputSchema: z.object({ episodes: z.array(episodeMetricsSummarySchema), pagination: paginationSchema }),
       annotations: READ,

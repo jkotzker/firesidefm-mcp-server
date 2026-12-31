@@ -200,6 +200,7 @@ describe('FiresideClient errors', () => {
     const { c } = client([{ method: 'POST', path: `podcasts/${POD}/episodes`, status: 403, body: { error: { message: 'Forbidden' } } }]);
     const text = describeError(await c.createEpisode(POD, { title: 'x' }).catch((e: unknown) => e));
     expect(text).toContain('or the API key is Read Only');
+    expect(text).toContain('or the podcast is on hiatus');
     expect(text).toContain('restart the server');
   });
 

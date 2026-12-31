@@ -122,6 +122,8 @@ export const episodeSchema = z.looseObject({
 export type Episode = z.infer<typeof episodeSchema>;
 
 export const downloadsSchema = z.looseObject({
+  // The docs give 1_day as an integer since December 2026; null stays accepted because that is unmeasured and a
+  // null would otherwise fail the whole page.
   '1_day': z.number().int().nullable(),
   '7_day': z.number().int().nullable(),
   '14_day': z.number().int().nullable(),

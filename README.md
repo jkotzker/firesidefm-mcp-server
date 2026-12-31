@@ -86,7 +86,7 @@ Podcasts and episodes can be named by token or by slug. An episode's slug defaul
 | `fireside_get_podcast` | | One podcast's details and all-time downloads, and the episode defaults for an owner, admin, or manager. |
 | `fireside_list_episodes` | | Episodes, newest first, including drafts and scheduled ones; filter by status. |
 | `fireside_get_episode` | | Every field of one episode, including show notes, tags, hosts, guests, and sponsor reads. |
-| `fireside_get_episode_metrics` | | Downloads per episode at 1, 7, 14, 30 and 90 days, Spotify, and total. |
+| `fireside_get_episode_metrics` | | Downloads per episode on its publish date and through the 7, 14, 30, and 90 days after it, Spotify, and total. |
 | `fireside_get_monthly_downloads` | | Downloads per calendar month and the all-time total. |
 | `fireside_get_daily_downloads` | | Downloads per day for the podcast or one episode, with Spotify counted separately; up to a year per call. |
 | `fireside_get_download_breakdown` | | All-time downloads by platform, app, country, or region, for the podcast or one episode. Needs a plan with Advanced Metrics. |
@@ -133,6 +133,7 @@ These come from the Fireside API itself:
 - Files must fit your plan's limits: cover art and header images up to 1.91 MB, photos of hosts and guests up to 488 KB, transcripts up to 195 KB, and audio within your plan's MP3 limit. Podcast cover art must be square and at least 1400 pixels wide.
 - An MP3 uploaded with chapters of its own replaces the episode's chapters. Chapters that start after the audio ends are left out of the MP3.
 - Episodes, hosts, guests, sponsors, and campaigns cannot be deleted; delete them in the Fireside dashboard. Guests need a plan with guests, and sponsors a plan with sponsors. A podcast's title, web address, custom domain, and RSS feed cannot be changed.
+- A podcast on hiatus can be read, but its episodes, hosts, guests, and sponsors cannot be changed, and only its cover art can be uploaded. A podcast that is suspended, taken down, or whose subscription has ended cannot be reached at all.
 - Downloads by platform, app, and location cover all time and cannot be limited to a date range.
 - Publishing also posts to the podcast's connected social accounts when the episode is set to do so in the dashboard. The API cannot see or change that setting.
 - Daily downloads come back at most 90 days per request. The server combines requests, so one call covers up to a year; ask for longer periods in parts.
